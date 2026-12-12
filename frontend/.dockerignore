@@ -1,0 +1,15 @@
+# Secrets
+.env
+.env.*
+
+# Installed or generated
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+*.log
+
+# Not needed in the image
+Dockerfile
+.dockerignore
+**/.DS_Store

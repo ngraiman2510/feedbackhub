@@ -1,0 +1,24 @@
+# Runtime
+fastapi>=0.168,<0.200
+uvicorn[standard]>=0.56,<1.0
+# Stay on 2.0: from 2.1, postgresql:// URLs use psycopg 3 instead of psycopg2.
+sqlalchemy>=2.0.36,<2.1
+alembic>=1.20,<2.0
+psycopg2-binary>=2.9.13,<3.0
+PyJWT>=2.15,<3.0
+bcrypt>=5.1,<6.0
+python-multipart>=0.0.34,<0.1
+httpx>=0.29,<1.0
+pydantic[email]>=2.14,<3.0
+pydantic-settings>=2.16,<3.0
+segno>=1.6.6,<2.0
+openai>=3.68,<4.0
+slowapi>=0.1.10,<0.2
+
+# Development and tests
+# No separate type stubs are needed: every library above ships its own types.
+pytest>=9.2,<10.0
+pytest-asyncio>=1.5,<2.0
+pytest-cov>=7.1,<8.0
+ruff>=0.17.7,<0.18
+mypy>=2.4,<3.0
