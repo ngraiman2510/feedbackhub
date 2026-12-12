@@ -1,0 +1,9 @@
+{
+  "virtual_machine_id": 2181365,
+  "ipv4": "189.72.159.189",
+  "domain": "feedbackhub.srv2181365.hstgr.cloud",
+  "deploy": "ssh",
+  "project_name": "feedbackhub",
+  "path": "/opt/feedbackhub",
+  "compose_file": "docker-compose.prod.yml"
+}

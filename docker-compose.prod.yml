@@ -1,0 +1,77 @@
+# Production stack behind the Traefik reverse proxy on the Hostinger VPS.
+#   docker compose -f docker-compose.prod.yml up -d --build
+# Variables come from the .env file next to this one (mode 600, never committed).
+# One hostname serves both parts: /api and /health go to the backend, the rest to the frontend,
+# so the browser calls the API on its own origin and Traefik handles HTTPS for both.
+name: feedbackhub
+
+services:
+  db:
+    image: postgres:15-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DB_USER:?Set DB_USER in .env}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      POSTGRES_DB: ${DB_NAME:?Set DB_NAME in .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    # No published port: only the backend reaches it, on the internal network.
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks: [app]
+
+  backend:
+    build: ./backend
+    image: feedbackhub-backend:latest
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://${DB_USER}:${DB_PASSWORD}@db:5432/${DB_NAME}
+      # Traefik runs on the host network, so its requests arrive from this network's gateway.
+      FORWARDED_ALLOW_IPS: 172.30.0.1
+    depends_on:
+      db:
+        condition: service_healthy
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=feedbackhub_app
+      - traefik.http.routers.feedbackhub-api.rule=Host(`${APP_HOST:?Set APP_HOST in .env}`) && (PathPrefix(`/api`) || Path(`/health`))
+      - traefik.http.routers.feedbackhub-api.entrypoints=websecure
+      - traefik.http.routers.feedbackhub-api.tls.certresolver=letsencrypt
+      - traefik.http.routers.feedbackhub-api.priority=100
+      - traefik.http.services.feedbackhub-api.loadbalancer.server.port=8000
+    networks: [app]
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_URL: https://${APP_HOST:?Set APP_HOST in .env}
+    image: feedbackhub-frontend:latest
+    restart: unless-stopped
+    depends_on:
+      - backend
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=feedbackhub_app
+      - traefik.http.routers.feedbackhub-web.rule=Host(`${APP_HOST}`)
+      - traefik.http.routers.feedbackhub-web.entrypoints=websecure
+      - traefik.http.routers.feedbackhub-web.tls.certresolver=letsencrypt
+      - traefik.http.routers.feedbackhub-web.priority=10
+      - traefik.http.services.feedbackhub-web.loadbalancer.server.port=80
+    networks: [app]
+
+networks:
+  app:
+    name: feedbackhub_app
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+          gateway: 172.30.0.1
+
+volumes:
+  postgres_data:
