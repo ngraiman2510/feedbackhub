@@ -1,9 +1,10 @@
 {
   "virtual_machine_id": 2181365,
   "ipv4": "189.72.159.189",
-  "domain": "feedbackhub.srv2181365.hstgr.cloud",
+  "domain": "feedbackhub.ngraiman.tech",
   "deploy": "ssh",
   "project_name": "feedbackhub",
   "path": "/opt/feedbackhub",
-  "compose_file": "docker-compose.prod.yml"
+  "compose_file": "docker-compose.prod.yml",
+  "firewall_group_id": 424681
 }
