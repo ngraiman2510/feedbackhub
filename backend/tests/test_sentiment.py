@@ -263,7 +263,10 @@ def test_failures_are_stored_as_failed_without_leaking_text(
     result = run(new_feedback(project_id))
     assert result.status == "failed"
     assert result.label is None and result.score is None
-    assert result.error_code == error_code if error_code else result.error_code
+    if error_code is None:
+        assert result.error_code  # Any code, as long as one is recorded.
+    else:
+        assert result.error_code == error_code
     assert result.analyzed_at is not None
     assert SECRET not in log_capture.text
     assert EMAIL not in log_capture.text
@@ -360,7 +363,8 @@ def test_reset_during_a_run_is_not_lost(
 
     def analyze_then_reset(target: int) -> None:
         original(target)
-        if first.pop() if first else False:
+        if first:
+            first.clear()
             with SessionLocal() as db:
                 db.execute(
                     update(SentimentAnalysis)
