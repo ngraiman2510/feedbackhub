@@ -275,7 +275,7 @@ def test_empty_project(client: TestClient, alice: Account, seed: Seed) -> None:
     assert counts == [0, 0, 0]
 
 
-@pytest.mark.parametrize("endpoint", ["summary", "trends", "categories", "forms"])
+@pytest.mark.parametrize("endpoint", ["summary", "trends", "categories", "forms", "ratings"])
 def test_ownership_and_date_validation(
     client: TestClient, alice: Account, seed: Seed, endpoint: str
 ) -> None:
@@ -368,5 +368,138 @@ def test_query_count_does_not_grow(client: TestClient, alice: Account, seed: See
             event.remove(engine, "before_cursor_execute", record)
         return len(statements)
 
-    for endpoint in ("summary", "trends", "categories", "forms"):
+    for endpoint in ("summary", "trends", "categories", "forms", "ratings"):
         assert queries(seed.empty, endpoint) == queries(seed.project, endpoint)
+
+
+# --- Ratings ---
+
+
+def test_ratings_count_each_rating(client: TestClient, alice: Account, seed: Seed) -> None:
+    ratings = get(client, alice, seed.project, "ratings", **RANGE).json()
+    # In range and not rejected: 5, 4, 4. The rejected 1 is left out, as from the average.
+    assert ratings == {
+        **RANGE,
+        "items": [
+            {"rating": 5, "count": 1},
+            {"rating": 4, "count": 2},
+            {"rating": 3, "count": 0},
+            {"rating": 2, "count": 0},
+            {"rating": 1, "count": 0},
+        ],
+    }
+    empty = get(client, alice, seed.empty, "ratings", **RANGE).json()["items"]
+    assert [item["count"] for item in empty] == [0, 0, 0, 0, 0]
+
+
+# --- Across all projects ---
+
+
+def overview(client: TestClient, owner: Account, endpoint: str, **query: str) -> Any:
+    return client.get(f"{API}/analytics/{endpoint}", params=query, headers=owner.headers)
+
+
+def test_overview_adds_up_every_owned_project(
+    client: TestClient, alice: Account, seed: Seed, session_time_zone: str
+) -> None:
+    # Alice's "a" plus "other"; Bob's project must not count.
+    summary = overview(client, alice, "summary", **RANGE).json()
+    assert summary == {
+        **RANGE,
+        "feedback_count": 5,
+        "review_count": 4,
+        "response_count": 10,
+        "average_rating": 3.5,
+        "sentiment": {"positive": 4, "neutral": 2, "negative": 3, "pending": 1, "failed": 2},
+    }
+    points = overview(client, alice, "trends", **RANGE).json()["points"]
+    assert [(p["feedback_count"], p["positive"], p["negative"]) for p in points] == [
+        (3, 4, 2),
+        (0, 0, 0),
+        (2, 0, 1),
+    ]
+    categories = overview(client, alice, "categories", **RANGE).json()["items"]
+    assert categories == [
+        {"category": "bug", "count": 2},
+        {"category": "improvement", "count": 2},
+        {"category": "feature", "count": 1},
+    ]
+    ratings = overview(client, alice, "ratings", **RANGE).json()["items"]
+    assert [item["count"] for item in ratings] == [1, 2, 0, 0, 1]
+
+
+def test_overview_projects_lists_busiest_first(
+    client: TestClient, alice: Account, seed: Seed
+) -> None:
+    body = overview(client, alice, "projects", **RANGE).json()
+    assert (body["total"], body["page"], body["page_size"]) == (3, 1, 20)
+    assert body["items"] == [
+        {
+            "project_id": seed.project,
+            "name": "a",
+            "feedback_count": 4,
+            "review_count": 3,
+            "response_count": 9,
+            "average_rating": 4.33,
+            "sentiment": {"positive": 2, "neutral": 2, "negative": 2},
+        },
+        {
+            "project_id": body["items"][1]["project_id"],
+            "name": "other",
+            "feedback_count": 1,
+            "review_count": 1,
+            "response_count": 1,
+            "average_rating": 1.0,
+            "sentiment": {"positive": 2, "neutral": 0, "negative": 1},
+        },
+        {
+            "project_id": seed.empty,
+            "name": "empty",
+            "feedback_count": 0,
+            "review_count": 0,
+            "response_count": 0,
+            "average_rating": None,
+            "sentiment": {"positive": 0, "neutral": 0, "negative": 0},
+        },
+    ]
+    second = overview(client, alice, "projects", page="2", page_size="2", **RANGE).json()
+    assert [item["name"] for item in second["items"]] == ["empty"]
+    assert second["total"] == 3
+
+
+def test_overview_for_an_account_without_projects(client: TestClient, bob: Account) -> None:
+    summary = overview(client, bob, "summary").json()
+    assert (summary["feedback_count"], summary["average_rating"]) == (0, None)
+    assert overview(client, bob, "projects").json()["items"] == []
+
+
+@pytest.mark.parametrize("endpoint", ["summary", "trends", "categories", "ratings", "projects"])
+def test_overview_needs_login_and_valid_dates(
+    client: TestClient, alice: Account, endpoint: str
+) -> None:
+    assert client.get(f"{API}/analytics/{endpoint}").status_code == 401
+    backwards = overview(client, alice, endpoint, **{"from": "2026-03-12", "to": "2026-03-10"})
+    assert (backwards.status_code, backwards.json()["code"]) == (400, "INVALID_DATE_RANGE")
+    assert overview(client, alice, endpoint, **{"from": "nope"}).status_code == 422
+
+
+def test_overview_query_count_does_not_grow(
+    client: TestClient, alice: Account, bob: Account, seed: Seed
+) -> None:
+    statements: list[str] = []
+
+    def record(*args: Any) -> None:
+        statements.append(args[2])
+
+    def queries(owner: Account, endpoint: str) -> int:
+        statements.clear()
+        event.listen(engine, "before_cursor_execute", record)
+        try:
+            assert overview(client, owner, endpoint, **RANGE).status_code == 200
+        finally:
+            event.remove(engine, "before_cursor_execute", record)
+        return len(statements)
+
+    # Bob owns one project; Alice owns three with plenty in them.
+    for endpoint in ("summary", "trends", "categories", "ratings", "projects"):
+        assert queries(bob, endpoint) == queries(alice, endpoint)

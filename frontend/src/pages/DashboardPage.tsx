@@ -1,5 +1,5 @@
 import { Alert, Box, Flex, Grid, GridItem, Heading, Mark, Stack, Text } from '@chakra-ui/react';
-import { FolderPlus } from 'lucide-react';
+import { CalendarSearch, FolderPlus } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { CategoryChart } from '@/components/analytics/CategoryChart';
@@ -8,6 +8,8 @@ import { formatRange, getToday, readRange } from '@/components/analytics/dateRan
 import { FormsChart } from '@/components/analytics/FormsChart';
 import { GettingStarted } from '@/components/analytics/GettingStarted';
 import { ProjectSelect } from '@/components/analytics/ProjectSelect';
+import { ProjectsChart } from '@/components/analytics/ProjectsChart';
+import { RatingsChart } from '@/components/analytics/RatingsChart';
 import { SentimentChart } from '@/components/analytics/SentimentChart';
 import { SentimentTrendChart } from '@/components/analytics/SentimentTrendChart';
 import { StatCards } from '@/components/analytics/StatCards';
@@ -25,8 +27,11 @@ import {
 } from '@/hooks/useAnalytics';
 import { useAuth } from '@/hooks/useAuth';
 import { getDefaultProjectId } from '@/lib/preferences';
-import type { AnalyticsSummary, DateRange } from '@/types/analytics';
+import type { AnalyticsScope, AnalyticsSummary, DateRange } from '@/types/analytics';
 import type { Project } from '@/types/project';
+
+/** `?project=all` shows every project together. */
+const ALL = 'all';
 
 function readProjectId(params: URLSearchParams): number | null {
   const value = Number(params.get('project'));
@@ -36,9 +41,13 @@ function readProjectId(params: URLSearchParams): number | null {
 export default function DashboardPage() {
   const { user } = useAuth();
   const [params, setParams] = useSearchParams();
+  const isOverview = params.get('project') === ALL;
   const urlProjectId = readProjectId(params);
   const defaultProjectId = user ? getDefaultProjectId(user.id) : null;
-  const choices = useProjectChoices(urlProjectId ?? defaultProjectId, defaultProjectId);
+  const choices = useProjectChoices(
+    isOverview ? null : (urlProjectId ?? defaultProjectId),
+    defaultProjectId,
+  );
 
   if (choices.isLoading || choices.error || choices.projects.length === 0) {
     return (
@@ -72,14 +81,16 @@ export default function DashboardPage() {
   }
 
   const project = choices.wanted ?? choices.projects[0];
+  const scope: AnalyticsScope = isOverview ? ALL : project.id;
   const today = getToday();
   const { choice, range, isInvalid } = readRange(params, today);
 
   // Both choices always go in together, so the address keeps showing the same thing.
-  const updateUrl = (projectId: number, dates: Record<string, string>) =>
-    setParams({ project: String(projectId), ...dates });
+  const updateUrl = (next: AnalyticsScope, dates: Record<string, string>) =>
+    setParams({ project: String(next), ...dates });
   const currentDates: Record<string, string> =
     choice === 'custom' ? { ...range } : { range: String(choice) };
+  const onShowLonger = choice === 90 ? undefined : () => updateUrl(scope, { range: '90' });
 
   return (
     <PageWrapper title="Dashboard">
@@ -99,24 +110,23 @@ export default function DashboardPage() {
         <Flex wrap="wrap" gap="4" align="flex-start">
           <Box w={{ base: 'full', sm: '64' }}>
             <ProjectSelect
-              value={project}
+              value={isOverview ? null : project}
               projects={choices.projects}
               hasMore={choices.hasMore}
-              onChange={(projectId) => {
-                if (projectId !== null) updateUrl(projectId, currentDates);
-              }}
+              emptyOption="All projects"
+              onChange={(projectId) => updateUrl(projectId ?? ALL, currentDates)}
             />
           </Box>
           <DateRangePicker
             choice={choice}
             range={range}
             today={today}
-            onPresetChange={(days) => updateUrl(project.id, { range: String(days) })}
-            onCustomChange={(next) => updateUrl(project.id, { ...next })}
+            onPresetChange={(days) => updateUrl(scope, { range: String(days) })}
+            onCustomChange={(next) => updateUrl(scope, { ...next })}
           />
         </Flex>
 
-        {choices.isFirstMissing && (
+        {!isOverview && choices.isFirstMissing && (
           <Notice>
             {urlProjectId !== null
               ? 'The project in this link was deleted or belongs to another account.'
@@ -128,14 +138,22 @@ export default function DashboardPage() {
           <Notice>The dates in this link can’t be used. Showing the last {choice} days instead.</Notice>
         )}
 
-        <ProjectAnalytics
-          key={project.id}
-          project={project}
-          range={range}
-          onShowLonger={
-            choice === 90 ? undefined : () => updateUrl(project.id, { range: '90' })
-          }
-        />
+        {isOverview ? (
+          <OverviewAnalytics
+            range={range}
+            onShowLonger={onShowLonger}
+            getProjectLink={(projectId) =>
+              `/dashboard?${new URLSearchParams({ project: String(projectId), ...currentDates })}`
+            }
+          />
+        ) : (
+          <ProjectAnalytics
+            key={project.id}
+            project={project}
+            range={range}
+            onShowLonger={onShowLonger}
+          />
+        )}
       </Stack>
     </PageWrapper>
   );
@@ -183,20 +201,76 @@ function ProjectAnalytics({ project, range, onShowLonger }: ProjectAnalyticsProp
 
   return (
     <Stack gap="4">
-      <StatCards projectId={projectId} range={range} />
-      <Grid templateColumns={{ base: 'minmax(0, 1fr)', lg: 'repeat(3, minmax(0, 1fr))' }} gap="4">
+      <StatCards scope={projectId} range={range} />
+      <ChartGrid>
         <GridItem colSpan={{ lg: 2 }}>
-          <TrendChart projectId={projectId} range={range} />
+          <TrendChart scope={projectId} range={range} />
         </GridItem>
-        <SentimentChart projectId={projectId} range={range} />
+        <SentimentChart scope={projectId} range={range} />
         <GridItem colSpan={{ lg: 2 }}>
-          <SentimentTrendChart projectId={projectId} range={range} />
+          <SentimentTrendChart scope={projectId} range={range} />
         </GridItem>
-        <CategoryChart projectId={projectId} range={range} />
-        <GridItem colSpan={{ lg: 3 }}>
+        <CategoryChart scope={projectId} range={range} />
+        <GridItem colSpan={{ lg: 2 }}>
           <FormsChart projectId={projectId} range={range} />
         </GridItem>
-      </Grid>
+        <RatingsChart scope={projectId} range={range} />
+      </ChartGrid>
+    </Stack>
+  );
+}
+
+function ChartGrid({ children }: { children: ReactNode }) {
+  return (
+    <Grid templateColumns={{ base: 'minmax(0, 1fr)', lg: 'repeat(3, minmax(0, 1fr))' }} gap="4">
+      {children}
+    </Grid>
+  );
+}
+
+interface OverviewAnalyticsProps {
+  range: DateRange;
+  onShowLonger?: () => void;
+  getProjectLink: (projectId: number) => string;
+}
+
+/** The same reports as for one project, added up over all of them, and a comparison. */
+function OverviewAnalytics({ range, onShowLonger, getProjectLink }: OverviewAnalyticsProps) {
+  const { data: summary } = useAnalyticsSummary(ALL, range);
+  usePendingSentimentRefresh(ALL, (summary?.sentiment.pending ?? 0) > 0);
+
+  if (summary && !hasActivity(summary)) {
+    return (
+      <EmptyState
+        icon={<CalendarSearch />}
+        title="Nothing has come in for these dates"
+        description={`None of your projects has feedback, reviews, or responses for ${formatRange(summary)}.`}
+        action={
+          onShowLonger && (
+            <GradientButton onClick={onShowLonger}>Show the last 90 days</GradientButton>
+          )
+        }
+      />
+    );
+  }
+
+  return (
+    <Stack gap="4">
+      <StatCards scope={ALL} range={range} />
+      <ChartGrid>
+        <GridItem colSpan={{ lg: 2 }}>
+          <TrendChart scope={ALL} range={range} />
+        </GridItem>
+        <SentimentChart scope={ALL} range={range} />
+        <GridItem colSpan={{ lg: 2 }}>
+          <SentimentTrendChart scope={ALL} range={range} />
+        </GridItem>
+        <CategoryChart scope={ALL} range={range} />
+        <GridItem colSpan={{ lg: 2 }}>
+          <ProjectsChart range={range} getProjectLink={getProjectLink} />
+        </GridItem>
+        <RatingsChart scope={ALL} range={range} />
+      </ChartGrid>
     </Stack>
   );
 }

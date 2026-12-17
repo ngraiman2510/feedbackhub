@@ -2,7 +2,7 @@ import { Flex, HStack, Icon, Stack, Text } from '@chakra-ui/react';
 import { Clock, TriangleAlert } from 'lucide-react';
 import { RetrySentimentButton } from '@/components/sentiment/RetrySentimentButton';
 import { useAnalyticsSummary } from '@/hooks/useAnalytics';
-import type { DateRange, SentimentTotals } from '@/types/analytics';
+import type { AnalyticsScope, DateRange, SentimentTotals } from '@/types/analytics';
 import { ChartCard } from './ChartCard';
 import { ChartTable } from './ChartTable';
 import { SENTIMENTS } from './chartTheme';
@@ -10,13 +10,13 @@ import { formatCount, formatShare } from './dateRange';
 import { HorizontalBars } from './HorizontalBars';
 
 interface SentimentChartProps {
-  projectId: number;
+  scope: AnalyticsScope;
   range: DateRange;
 }
 
 const countItems = (count: number): string => `${formatCount(count)} ${count === 1 ? 'item' : 'items'}`;
 
-function UnfinishedSentiment({ projectId, totals }: { projectId: number; totals: SentimentTotals }) {
+function UnfinishedSentiment({ scope, totals }: { scope: AnalyticsScope; totals: SentimentTotals }) {
   const { pending, failed } = totals;
   if (pending === 0 && failed === 0) return null;
   return (
@@ -32,19 +32,21 @@ function UnfinishedSentiment({ projectId, totals }: { projectId: number; totals:
           <HStack gap="2" align="flex-start" flex="1" minW="44">
             <Icon as={TriangleAlert} boxSize="4" mt="0.5" color="fg.error" aria-hidden />
             <Text>
-              {countItems(failed)} could not be analyzed. Retrying covers the whole project, not only
-              these dates.
+              {countItems(failed)} could not be analyzed.{' '}
+              {scope === 'all'
+                ? 'Choose a project above to retry its items.'
+                : 'Retrying covers the whole project, not only these dates.'}
             </Text>
           </HStack>
-          <RetrySentimentButton projectId={projectId} />
+          {scope !== 'all' && <RetrySentimentButton projectId={scope} />}
         </Flex>
       )}
     </Stack>
   );
 }
 
-export function SentimentChart({ projectId, range }: SentimentChartProps) {
-  const query = useAnalyticsSummary(projectId, range);
+export function SentimentChart({ scope, range }: SentimentChartProps) {
+  const query = useAnalyticsSummary(scope, range);
   return (
     <ChartCard title="Sentiment split" query={query}>
       {({ sentiment }) => {
@@ -89,7 +91,7 @@ export function SentimentChart({ projectId, range }: SentimentChartProps) {
               }))}
             />
           ),
-          footer: <UnfinishedSentiment projectId={projectId} totals={sentiment} />,
+          footer: <UnfinishedSentiment scope={scope} totals={sentiment} />,
         };
       }}
     </ChartCard>

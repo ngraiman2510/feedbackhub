@@ -1,5 +1,5 @@
 import { useAnalyticsCategories } from '@/hooks/useAnalytics';
-import type { DateRange } from '@/types/analytics';
+import type { AnalyticsScope, DateRange } from '@/types/analytics';
 import { ChartCard } from './ChartCard';
 import { ChartTable } from './ChartTable';
 import { CATEGORY_NAMES } from './chartTheme';
@@ -7,12 +7,12 @@ import { formatCount, formatShare } from './dateRange';
 import { HorizontalBars } from './HorizontalBars';
 
 interface CategoryChartProps {
-  projectId: number;
+  scope: AnalyticsScope;
   range: DateRange;
 }
 
-export function CategoryChart({ projectId, range }: CategoryChartProps) {
-  const query = useAnalyticsCategories(projectId, range);
+export function CategoryChart({ scope, range }: CategoryChartProps) {
+  const query = useAnalyticsCategories(scope, range);
   return (
     <ChartCard title="Categories" query={query}>
       {({ items }) => {

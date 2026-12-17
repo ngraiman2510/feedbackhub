@@ -1,5 +1,5 @@
 import { useAnalyticsTrends } from '@/hooks/useAnalytics';
-import type { DateRange } from '@/types/analytics';
+import type { AnalyticsScope, DateRange } from '@/types/analytics';
 import { ChartCard } from './ChartCard';
 import { ChartTable } from './ChartTable';
 import { CHART_COLORS } from './chartTheme';
@@ -8,12 +8,12 @@ import { formatCount, formatDate } from './dateRange';
 import { groupPoints } from './trendPoints';
 
 interface TrendChartProps {
-  projectId: number;
+  scope: AnalyticsScope;
   range: DateRange;
 }
 
-export function TrendChart({ projectId, range }: TrendChartProps) {
-  const query = useAnalyticsTrends(projectId, range);
+export function TrendChart({ scope, range }: TrendChartProps) {
+  const query = useAnalyticsTrends(scope, range);
   return (
     <ChartCard title="Feedback over time" query={query}>
       {({ points }) => {

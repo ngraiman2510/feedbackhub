@@ -16,12 +16,17 @@ class AnalyticsRange(BaseModel):
     to_date: date = Field(alias="to")
 
 
-class SentimentTotals(BaseModel):
-    """Completed analyses by label, and how many are still pending or have failed."""
+class SentimentCounts(BaseModel):
+    """Completed analyses by label."""
 
     positive: int
     neutral: int
     negative: int
+
+
+class SentimentTotals(SentimentCounts):
+    """Completed analyses by label, and how many are still pending or have failed."""
+
     pending: int
     failed: int
 
@@ -78,3 +83,37 @@ class AnalyticsForms(AnalyticsRange):
     """Every form in the project, most responses first."""
 
     items: list[FormResponseCount]
+
+
+class RatingCount(BaseModel):
+    """Reviews that gave one rating."""
+
+    rating: int = Field(ge=1, le=5)
+    count: int
+
+
+class AnalyticsRatings(AnalyticsRange):
+    """Every rating from 5 down to 1, leaving out rejected reviews."""
+
+    items: list[RatingCount]
+
+
+class ProjectActivity(BaseModel):
+    """One project's numbers for the range. `average_rating` is null when it has no reviews."""
+
+    project_id: int
+    name: str
+    feedback_count: int
+    review_count: int
+    response_count: int
+    average_rating: float | None
+    sentiment: SentimentCounts
+
+
+class AnalyticsProjects(AnalyticsRange):
+    """One page of the user's projects, busiest first."""
+
+    items: list[ProjectActivity]
+    total: int
+    page: int
+    page_size: int

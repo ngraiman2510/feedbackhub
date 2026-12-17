@@ -210,9 +210,12 @@ Endpoints under `/public` need no login. All others require a valid access token
 - GET /projects/{id}/analytics/trends - Feedback volume and sentiment over time
 - GET /projects/{id}/analytics/categories - Top categories
 - GET /projects/{id}/analytics/forms - Responses per form
+- GET /projects/{id}/analytics/ratings - Reviews by rating, 5 down to 1
+- GET /analytics/summary, /trends, /categories, /ratings - The same reports across all projects
+- GET /analytics/projects - Each project's numbers side by side, busiest first (paginated)
 
 **Frontend Pages:**
-- /dashboard - Charts and stats with project and date filters
+- /dashboard - Charts and stats with project and date filters; "All projects" shows the overview
 - /settings - User settings and preferences
 
 ---

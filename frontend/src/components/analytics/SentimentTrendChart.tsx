@@ -1,6 +1,6 @@
 import { Box, Flex, Icon, Stack, Text } from '@chakra-ui/react';
 import { useAnalyticsTrends } from '@/hooks/useAnalytics';
-import type { DateRange } from '@/types/analytics';
+import type { AnalyticsScope, DateRange } from '@/types/analytics';
 import { ChartCard } from './ChartCard';
 import { ChartTable } from './ChartTable';
 import { SENTIMENTS } from './chartTheme';
@@ -9,7 +9,7 @@ import { formatCount, formatDate } from './dateRange';
 import { groupPoints, type ChartPoint } from './trendPoints';
 
 interface SentimentTrendChartProps {
-  projectId: number;
+  scope: AnalyticsScope;
   range: DateRange;
 }
 
@@ -24,8 +24,8 @@ const getTooltipRows = (point: ChartPoint) =>
  * One small chart for each sentiment, all on the same scale. Each is named in words, so nobody has
  * to tell three overlapping colors apart.
  */
-export function SentimentTrendChart({ projectId, range }: SentimentTrendChartProps) {
-  const query = useAnalyticsTrends(projectId, range);
+export function SentimentTrendChart({ scope, range }: SentimentTrendChartProps) {
+  const query = useAnalyticsTrends(scope, range);
   return (
     <ChartCard title="Sentiment over time" query={query}>
       {({ points }) => {

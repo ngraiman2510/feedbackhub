@@ -2,25 +2,17 @@ import { AnimatedList } from '@/components/ui/AnimatedList';
 import { ErrorState } from '@/components/ui/ErrorState';
 import { GlassCard } from '@/components/ui/GlassCard';
 import { useAnalyticsSummary } from '@/hooks/useAnalytics';
-import type { DateRange } from '@/types/analytics';
-import { formatCount } from './dateRange';
+import type { AnalyticsScope, DateRange } from '@/types/analytics';
+import { formatCount, formatRating } from './dateRange';
 import { StatCard } from './StatCard';
 
 interface StatCardsProps {
-  projectId: number;
+  scope: AnalyticsScope;
   range: DateRange;
 }
 
-const rating = new Intl.NumberFormat(undefined, {
-  minimumFractionDigits: 1,
-  maximumFractionDigits: 1,
-});
-
-export function StatCards({ projectId, range }: StatCardsProps) {
-  const { data, error, isPlaceholderData, isFetching, refetch } = useAnalyticsSummary(
-    projectId,
-    range,
-  );
+export function StatCards({ scope, range }: StatCardsProps) {
+  const { data, error, isPlaceholderData, isFetching, refetch } = useAnalyticsSummary(scope, range);
   if (!data && error) {
     return (
       <GlassCard interactive={false}>
@@ -36,7 +28,9 @@ export function StatCards({ projectId, range }: StatCardsProps) {
 
   const count = (value: number | undefined) => (value === undefined ? value : formatCount(value));
   const average = data?.average_rating;
-  const project = `/projects/${projectId}`;
+  // The overview has no single inbox to open, so its cards carry no links.
+  const link = (path: string, text: string) =>
+    scope === 'all' ? undefined : { to: `/projects/${scope}/${path}`, text };
   return (
     <AnimatedList
       aria-label="Totals"
@@ -46,24 +40,24 @@ export function StatCards({ projectId, range }: StatCardsProps) {
       <StatCard
         label="Feedback"
         value={count(data?.feedback_count)}
-        link={{ to: `${project}/feedback`, text: 'Open the inbox' }}
+        link={link('feedback', 'Open the inbox')}
         isStale={isPlaceholderData}
       />
       <StatCard
         label="Reviews"
         value={count(data?.review_count)}
-        link={{ to: `${project}/reviews`, text: 'See reviews' }}
+        link={link('reviews', 'See reviews')}
         isStale={isPlaceholderData}
       />
       <StatCard
         label="Form responses"
         value={count(data?.response_count)}
-        link={{ to: `${project}/forms`, text: 'See forms' }}
+        link={link('forms', 'See forms')}
         isStale={isPlaceholderData}
       />
       <StatCard
         label="Average rating"
-        value={average === null ? '–' : average === undefined ? average : rating.format(average)}
+        value={average === null ? '–' : average === undefined ? average : formatRating(average)}
         note={average === null ? 'No reviews in these dates' : 'out of 5'}
         isStale={isPlaceholderData}
       />

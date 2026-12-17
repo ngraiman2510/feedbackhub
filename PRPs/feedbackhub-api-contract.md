@@ -147,10 +147,20 @@ GET .../analytics/summary    -> {from, to, feedback_count, review_count, respons
 GET .../analytics/trends     -> {from, to, points: [{date, feedback_count, positive, neutral, negative}]}
 GET .../analytics/categories -> {from, to, items: [{category, count}]}        // all three, most first
 GET .../analytics/forms      -> {from, to, items: [{form_id, title, purpose, response_count}]}  // most first
+GET .../analytics/ratings    -> {from, to, items: [{rating, count}]}          // 5 down to 1, all five
+```
+
+The same reports across every project the user owns, under `/analytics` (no project id):
+
+```
+GET /analytics/summary | trends | categories | ratings   -> same shapes as above
+GET /analytics/projects?page&page_size -> {from, to, total, page, page_size,
+    items: [{project_id, name, feedback_count, review_count, response_count, average_rating?,
+             sentiment: {positive, neutral, negative}}]}                     // busiest first
 ```
 
 - Sentiment counts cover feedback, reviews, and survey responses, dated by when the item was submitted.
-- `review_count` and review sentiment exclude rejected reviews, as `average_rating` does.
+- `review_count`, rating counts, and review sentiment exclude rejected reviews, as `average_rating` does.
 
 ## Background analysis
 

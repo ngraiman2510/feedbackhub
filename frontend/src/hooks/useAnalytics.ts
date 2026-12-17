@@ -2,8 +2,15 @@ import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-quer
 import { isAxiosError } from 'axios';
 import { useEffect } from 'react';
 import { useProject, useProjects } from '@/hooks/useProjects';
-import { getCategories, getForms, getSummary, getTrends } from '@/services/analyticsService';
-import type { DateRange } from '@/types/analytics';
+import {
+  getCategories,
+  getForms,
+  getProjectActivity,
+  getRatings,
+  getSummary,
+  getTrends,
+} from '@/services/analyticsService';
+import type { AnalyticsScope, DateRange } from '@/types/analytics';
 import type { Project } from '@/types/project';
 
 const POLL_INTERVAL_MS = 5_000;
@@ -11,45 +18,52 @@ const MAX_POLLS = 12;
 /** The most the API returns in one page. */
 const PROJECT_LIMIT = 100;
 
-type Report = 'summary' | 'trends' | 'categories' | 'forms';
+type Report = 'summary' | 'trends' | 'categories' | 'ratings' | 'forms' | 'projects';
 
 export const analyticsKeys = {
-  project: (projectId: number) => ['analytics', projectId] as const,
-  report: (projectId: number, report: Report, { from, to }: DateRange) =>
-    ['analytics', projectId, report, from, to] as const,
+  /** Every report for one project, or for the overview of all projects. */
+  project: (scope: AnalyticsScope) => ['analytics', scope] as const,
+  report: (scope: AnalyticsScope, report: Report, { from, to }: DateRange) =>
+    ['analytics', scope, report, from, to] as const,
 };
 
-function useReport<T>(
+function useReport<S extends AnalyticsScope, T>(
   report: Report,
-  fetchReport: (projectId: number, range: DateRange) => Promise<T>,
-  projectId: number,
+  fetchReport: (scope: S, range: DateRange) => Promise<T>,
+  scope: S,
   range: DateRange,
 ) {
   return useQuery<T>({
-    queryKey: analyticsKeys.report(projectId, report, range),
-    queryFn: () => fetchReport(projectId, range),
+    queryKey: analyticsKeys.report(scope, report, range),
+    queryFn: () => fetchReport(scope, range),
     // Work on other pages changes these numbers, so check again on every visit.
     staleTime: 0,
     // Keep the charts in place while new dates load, but never show another project's numbers.
     placeholderData: (previous, query) =>
-      query?.queryKey[1] === projectId ? keepPreviousData(previous) : undefined,
+      query?.queryKey[1] === scope ? keepPreviousData(previous) : undefined,
   });
 }
 
-export const useAnalyticsSummary = (projectId: number, range: DateRange) =>
-  useReport('summary', getSummary, projectId, range);
+export const useAnalyticsSummary = (scope: AnalyticsScope, range: DateRange) =>
+  useReport('summary', getSummary, scope, range);
 
-export const useAnalyticsTrends = (projectId: number, range: DateRange) =>
-  useReport('trends', getTrends, projectId, range);
+export const useAnalyticsTrends = (scope: AnalyticsScope, range: DateRange) =>
+  useReport('trends', getTrends, scope, range);
 
-export const useAnalyticsCategories = (projectId: number, range: DateRange) =>
-  useReport('categories', getCategories, projectId, range);
+export const useAnalyticsCategories = (scope: AnalyticsScope, range: DateRange) =>
+  useReport('categories', getCategories, scope, range);
+
+export const useAnalyticsRatings = (scope: AnalyticsScope, range: DateRange) =>
+  useReport('ratings', getRatings, scope, range);
+
+export const useProjectActivity = (range: DateRange) =>
+  useReport('projects', (_scope: 'all', dates) => getProjectActivity(dates), 'all', range);
 
 export const useAnalyticsForms = (projectId: number, range: DateRange) =>
   useReport('forms', getForms, projectId, range);
 
-/** Refreshes a project's numbers every 5 seconds while sentiment is pending, for one minute. */
-export function usePendingSentimentRefresh(projectId: number, hasPending: boolean): void {
+/** Refreshes the numbers every 5 seconds while sentiment is pending, for one minute. */
+export function usePendingSentimentRefresh(scope: AnalyticsScope, hasPending: boolean): void {
   const queryClient = useQueryClient();
 
   useEffect(() => {
@@ -59,13 +73,13 @@ export function usePendingSentimentRefresh(projectId: number, hasPending: boolea
       polls += 1;
       if (polls >= MAX_POLLS) clearInterval(timer);
       void queryClient.invalidateQueries(
-        { queryKey: analyticsKeys.project(projectId) },
+        { queryKey: analyticsKeys.project(scope) },
         // Let a slow request finish instead of starting it again.
         { cancelRefetch: false },
       );
     }, POLL_INTERVAL_MS);
     return () => clearInterval(timer);
-  }, [queryClient, projectId, hasPending]);
+  }, [queryClient, scope, hasPending]);
 }
 
 const isNotFound = (error: unknown): boolean =>

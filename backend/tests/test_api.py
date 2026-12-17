@@ -57,8 +57,8 @@ def private_routes() -> list[tuple[str, str]]:
 
 def test_route_inventory() -> None:
     """Every endpoint in the contract exists, and nothing else."""
-    assert len(api_routes()) == 39
-    assert len(private_routes()) == 29
+    assert len(api_routes()) == 45
+    assert len(private_routes()) == 35
 
 
 @pytest.mark.parametrize(("method", "path"), private_routes())
@@ -110,7 +110,7 @@ def test_other_users_get_404_for_every_resource(
         assert response.status_code == 404, (method, path, response.text)
         assert response.json()["code"] == "NOT_FOUND"
         checked += 1
-    assert checked == 24
+    assert checked == 25
     # Nothing changed for the owner.
     assert client.get(f"{API}/projects/{pid}", headers=alice.headers).json()["name"] == "Acme"
     assert client.get(f"{API}/feedback/{feedback['id']}", headers=alice.headers).status_code == 200

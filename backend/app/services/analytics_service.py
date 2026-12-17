@@ -1,7 +1,8 @@
 """Analytics logic. Owned by the Analytics module.
 
-Every function runs a fixed number of aggregate queries, whatever the amount of data. Callers
-check project ownership first.
+Every function runs a fixed number of aggregate queries, whatever the amount of data. A report
+covers either one project, given by its id, or all of a user's projects (`AllProjects`). Callers
+check project ownership before passing a project id.
 """
 
 from dataclasses import dataclass
@@ -17,6 +18,7 @@ from app.models import (
     Form,
     FormPurpose,
     FormResponse,
+    Project,
     Review,
     ReviewStatus,
     SentimentAnalysis,
@@ -26,16 +28,23 @@ from app.models import (
 from app.schemas.analytics import (
     AnalyticsCategories,
     AnalyticsForms,
+    AnalyticsRatings,
     AnalyticsSummary,
     AnalyticsTrends,
     CategoryCount,
     FormResponseCount,
+    ProjectActivity,
+    RatingCount,
+    SentimentCounts,
     SentimentTotals,
     TrendPoint,
 )
+from app.schemas.common import PageParams
 
 DEFAULT_RANGE_DAYS = 30
 MAX_RANGE_DAYS = 366
+MIN_RATING = 1
+MAX_RATING = 5
 
 
 @dataclass(frozen=True)
@@ -59,6 +68,25 @@ class DateRange:
         """Return every date in the range, oldest first."""
         count = (self.to_date - self.from_date).days + 1
         return [self.from_date + timedelta(days=offset) for offset in range(count)]
+
+
+@dataclass(frozen=True)
+class AllProjects:
+    """Every project the user owns."""
+
+    user_id: int
+
+
+Scope = int | AllProjects
+"""One project's id, or all of a user's projects."""
+
+
+def _in_scope(column: InstrumentedAttribute[int], scope: Scope) -> ColumnElement[bool]:
+    """Match rows whose project is in the scope."""
+    if isinstance(scope, AllProjects):
+        owned = select(Project.id).where(Project.user_id == scope.user_id)
+        return column.in_(owned)
+    return column == scope
 
 
 def resolve_date_range(from_date: date | None, to_date: date | None) -> DateRange:
@@ -89,53 +117,62 @@ def _utc_day(
     return cast(func.timezone("UTC", column), Date)
 
 
-def _feedback_filter(project_id: int, dates: DateRange) -> ColumnElement[bool]:
-    """Match the project's feedback in the range, leaving out merged items."""
+def _feedback_filter(scope: Scope, dates: DateRange) -> ColumnElement[bool]:
+    """Match the scope's feedback in the range, leaving out merged items."""
     return and_(
-        Feedback.project_id == project_id,
+        _in_scope(Feedback.project_id, scope),
         Feedback.merged_into_id.is_(None),
         dates.contains(Feedback.created_at),
     )
 
 
-def _review_filter(project_id: int, dates: DateRange) -> ColumnElement[bool]:
-    """Match the project's reviews in the range, leaving out rejected ones."""
+def _review_filter(scope: Scope, dates: DateRange) -> ColumnElement[bool]:
+    """Match the scope's reviews in the range, leaving out rejected ones."""
     return and_(
-        Review.project_id == project_id,
+        _in_scope(Review.project_id, scope),
         Review.status != ReviewStatus.REJECTED,
         dates.contains(Review.created_at),
     )
 
 
-def _analyzed_items(project_id: int, dates: DateRange) -> Subquery:
-    """Select one row per analyzed item: when it was submitted, and its sentiment.
+def _response_filter(scope: Scope, dates: DateRange) -> ColumnElement[bool]:
+    """Match the scope's form responses in the range. Needs a join to Form."""
+    return and_(_in_scope(Form.project_id, scope), dates.contains(FormResponse.submitted_at))
+
+
+def _analyzed_items(scope: Scope, dates: DateRange) -> Subquery:
+    """Select one row per analyzed item: its project, when it was submitted, and its sentiment.
 
     An analysis has exactly one target and targets are unique, so no item repeats. Responses to
     feedback and review forms count through the feedback or review they created.
     """
     feedback = (
         select(
+            Feedback.project_id.label("project_id"),
             Feedback.created_at.label("submitted_at"),
             SentimentAnalysis.status,
             SentimentAnalysis.label,
         )
         .join(SentimentAnalysis, SentimentAnalysis.feedback_id == Feedback.id)
-        .where(_feedback_filter(project_id, dates))
+        .where(_feedback_filter(scope, dates))
     )
     reviews = (
-        select(Review.created_at, SentimentAnalysis.status, SentimentAnalysis.label)
+        select(
+            Review.project_id, Review.created_at, SentimentAnalysis.status, SentimentAnalysis.label
+        )
         .join(SentimentAnalysis, SentimentAnalysis.review_id == Review.id)
-        .where(_review_filter(project_id, dates))
+        .where(_review_filter(scope, dates))
     )
     survey_responses = (
-        select(FormResponse.submitted_at, SentimentAnalysis.status, SentimentAnalysis.label)
+        select(
+            Form.project_id,
+            FormResponse.submitted_at,
+            SentimentAnalysis.status,
+            SentimentAnalysis.label,
+        )
         .join(Form, Form.id == FormResponse.form_id)
         .join(SentimentAnalysis, SentimentAnalysis.response_id == FormResponse.id)
-        .where(
-            Form.project_id == project_id,
-            Form.purpose == FormPurpose.SURVEY,
-            dates.contains(FormResponse.submitted_at),
-        )
+        .where(_response_filter(scope, dates), Form.purpose == FormPurpose.SURVEY)
     )
     return union_all(feedback, reviews, survey_responses).subquery("analyzed_items")
 
@@ -145,23 +182,23 @@ def _count_label(items: Subquery, label: SentimentLabel) -> ColumnElement[int]:
     return func.count().filter(items.c.status == SentimentStatus.COMPLETED, items.c.label == label)
 
 
-def get_summary(db: Session, project_id: int, dates: DateRange) -> AnalyticsSummary:
+def get_summary(db: Session, scope: Scope, dates: DateRange) -> AnalyticsSummary:
     """Return the totals, average rating, and sentiment split for the range."""
     feedback_count = db.scalar(
-        select(func.count()).select_from(Feedback).where(_feedback_filter(project_id, dates))
+        select(func.count()).select_from(Feedback).where(_feedback_filter(scope, dates))
     )
     review_count, average_rating = db.execute(
         select(func.count(), func.round(func.avg(Review.rating), 2)).where(
-            _review_filter(project_id, dates)
+            _review_filter(scope, dates)
         )
     ).one()
     response_count = db.scalar(
         select(func.count())
         .select_from(FormResponse)
         .join(Form, Form.id == FormResponse.form_id)
-        .where(Form.project_id == project_id, dates.contains(FormResponse.submitted_at))
+        .where(_response_filter(scope, dates))
     )
-    items = _analyzed_items(project_id, dates)
+    items = _analyzed_items(scope, dates)
     positive, neutral, negative, pending, failed = db.execute(
         select(
             _count_label(items, SentimentLabel.POSITIVE),
@@ -188,19 +225,19 @@ def get_summary(db: Session, project_id: int, dates: DateRange) -> AnalyticsSumm
     )
 
 
-def get_trends(db: Session, project_id: int, dates: DateRange) -> AnalyticsTrends:
+def get_trends(db: Session, scope: Scope, dates: DateRange) -> AnalyticsTrends:
     """Return feedback volume and completed sentiment for every day in the range."""
     feedback_day = _utc_day(Feedback.created_at).label("day")
     feedback_by_day: dict[date, int] = {
         day: count
         for day, count in db.execute(
             select(feedback_day, func.count())
-            .where(_feedback_filter(project_id, dates))
+            .where(_feedback_filter(scope, dates))
             .group_by(feedback_day)
         )
     }
 
-    items = _analyzed_items(project_id, dates)
+    items = _analyzed_items(scope, dates)
     item_day = _utc_day(items.c.submitted_at).label("day")
     sentiment_by_day: dict[date, tuple[int, int, int]] = {
         day: (positive, neutral, negative)
@@ -229,13 +266,13 @@ def get_trends(db: Session, project_id: int, dates: DateRange) -> AnalyticsTrend
     return AnalyticsTrends(from_date=dates.from_date, to_date=dates.to_date, points=points)
 
 
-def get_categories(db: Session, project_id: int, dates: DateRange) -> AnalyticsCategories:
+def get_categories(db: Session, scope: Scope, dates: DateRange) -> AnalyticsCategories:
     """Return the feedback count of all three categories, most first."""
     counts: dict[FeedbackCategory, int] = {
         category: count
         for category, count in db.execute(
             select(Feedback.category, func.count())
-            .where(_feedback_filter(project_id, dates))
+            .where(_feedback_filter(scope, dates))
             .group_by(Feedback.category)
         )
     }
@@ -267,3 +304,113 @@ def get_forms(db: Session, project_id: int, dates: DateRange) -> AnalyticsForms:
             for form_id, title, purpose, count in rows
         ],
     )
+
+
+def get_ratings(db: Session, scope: Scope, dates: DateRange) -> AnalyticsRatings:
+    """Return how many reviews gave each rating, from 5 down to 1. Rejected reviews are left out."""
+    counts: dict[int, int] = {
+        rating: count
+        for rating, count in db.execute(
+            select(Review.rating, func.count())
+            .where(_review_filter(scope, dates))
+            .group_by(Review.rating)
+        )
+    }
+    items = [
+        RatingCount(rating=rating, count=counts.get(rating, 0))
+        for rating in range(MAX_RATING, MIN_RATING - 1, -1)
+    ]
+    return AnalyticsRatings(from_date=dates.from_date, to_date=dates.to_date, items=items)
+
+
+def get_project_activity(
+    db: Session, user_id: int, dates: DateRange, params: PageParams
+) -> tuple[list[ProjectActivity], int]:
+    """Return one page of the user's projects with their numbers for the range, and the total.
+
+    Busiest first: by feedback, reviews and responses together, then by name.
+    """
+    scope = AllProjects(user_id)
+    feedback = (
+        select(Feedback.project_id, func.count().label("n"))
+        .where(_feedback_filter(scope, dates))
+        .group_by(Feedback.project_id)
+        .subquery("feedback")
+    )
+    reviews = (
+        select(
+            Review.project_id,
+            func.count().label("n"),
+            func.round(func.avg(Review.rating), 2).label("average"),
+        )
+        .where(_review_filter(scope, dates))
+        .group_by(Review.project_id)
+        .subquery("reviews")
+    )
+    responses = (
+        select(Form.project_id, func.count().label("n"))
+        .select_from(FormResponse)
+        .join(Form, Form.id == FormResponse.form_id)
+        .where(_response_filter(scope, dates))
+        .group_by(Form.project_id)
+        .subquery("responses")
+    )
+    items = _analyzed_items(scope, dates)
+    sentiment = (
+        select(
+            items.c.project_id,
+            _count_label(items, SentimentLabel.POSITIVE).label("positive"),
+            _count_label(items, SentimentLabel.NEUTRAL).label("neutral"),
+            _count_label(items, SentimentLabel.NEGATIVE).label("negative"),
+        )
+        .group_by(items.c.project_id)
+        .subquery("sentiment")
+    )
+    feedback_count = func.coalesce(feedback.c.n, 0)
+    review_count = func.coalesce(reviews.c.n, 0)
+    response_count = func.coalesce(responses.c.n, 0)
+    rows = db.execute(
+        select(
+            Project.id,
+            Project.name,
+            feedback_count,
+            review_count,
+            response_count,
+            reviews.c.average,
+            func.coalesce(sentiment.c.positive, 0),
+            func.coalesce(sentiment.c.neutral, 0),
+            func.coalesce(sentiment.c.negative, 0),
+        )
+        .outerjoin(feedback, feedback.c.project_id == Project.id)
+        .outerjoin(reviews, reviews.c.project_id == Project.id)
+        .outerjoin(responses, responses.c.project_id == Project.id)
+        .outerjoin(sentiment, sentiment.c.project_id == Project.id)
+        .where(Project.user_id == user_id)
+        .order_by((feedback_count + review_count + response_count).desc(), Project.name, Project.id)
+        .offset(params.offset)
+        .limit(params.page_size)
+    )
+    page = [
+        ProjectActivity(
+            project_id=project_id,
+            name=name,
+            feedback_count=feedback_n,
+            review_count=review_n,
+            response_count=response_n,
+            average_rating=None if average is None else float(average),
+            sentiment=SentimentCounts(positive=positive, neutral=neutral, negative=negative),
+        )
+        for (
+            project_id,
+            name,
+            feedback_n,
+            review_n,
+            response_n,
+            average,
+            positive,
+            neutral,
+            negative,
+        ) in rows
+    ]
+    total = db.scalar(select(func.count()).select_from(Project).where(Project.user_id == user_id))
+    return page, total or 0

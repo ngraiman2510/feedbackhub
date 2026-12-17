@@ -95,6 +95,7 @@ for module in (
     analytics,
 ):
     app.include_router(module.router, prefix=API_PREFIX)
+app.include_router(analytics.overview_router, prefix=API_PREFIX)
 
 
 @app.get("/health", tags=["health"])

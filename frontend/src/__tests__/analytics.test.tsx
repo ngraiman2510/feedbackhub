@@ -17,20 +17,24 @@ function mock({ projects = [3, 2, 1], total, empty = false, fail = [], forms = t
   requests.length = 0;
   setTokens({ access_token: 'a', refresh_token: 'r' });
   const n = empty ? 0 : 1;
+  // The same report for one project and, under /analytics, for all of them.
   const reply = (name: string, body: (u: URL) => object) =>
-    http.get(apiUrl(`/projects/:id/analytics/${name}`), ({ request }) => {
-      const url = new URL(request.url); requests.push(url);
-      if (fail.includes(name)) return HttpResponse.json({ detail: `${name} broke`, code: 'X' }, { status: 500 });
-      return HttpResponse.json({ from: url.searchParams.get('from'), to: url.searchParams.get('to'), ...body(url) });
-    });
+    [`/projects/:id/analytics/${name}`, `/analytics/${name}`].map((path) =>
+      http.get(apiUrl(path), ({ request }) => {
+        const url = new URL(request.url); requests.push(url);
+        if (fail.includes(name)) return HttpResponse.json({ detail: `${name} broke`, code: 'X' }, { status: 500 });
+        return HttpResponse.json({ from: url.searchParams.get('from'), to: url.searchParams.get('to'), ...body(url) });
+      }));
   server.use(
     http.get(apiUrl('/auth/me'), () => HttpResponse.json(testUser)),
     http.get(apiUrl('/projects'), () => HttpResponse.json({ items: projects.map(project), total: total ?? projects.length, page: 1, page_size: 100 })),
     http.get(apiUrl('/projects/:id'), ({ params }) => lookup.includes(Number(params.id)) ? HttpResponse.json(project(Number(params.id))) : HttpResponse.json({ detail: 'Project not found', code: 'NOT_FOUND' }, { status: 404 })),
-    reply('summary', () => ({ feedback_count: 42 * n, review_count: 7 * n, response_count: 50 * n, average_rating: empty ? null : 4.25, sentiment: sentiment ?? { positive: 6 * n, neutral: 3 * n, negative: n, pending: 2 * n, failed: 4 * n } })),
-    reply('trends', (u) => ({ points: [{ date: u.searchParams.get('from'), feedback_count: 5 * n, positive: 2 * n, neutral: 0, negative: n }, { date: u.searchParams.get('to'), feedback_count: 2 * n, positive: 0, neutral: n, negative: 0 }] })),
-    reply('categories', () => ({ items: [{ category: 'bug', count: 5 * n }, { category: 'feature', count: 2 * n }, { category: 'improvement', count: 0 }] })),
-    reply('forms', () => ({ items: forms ? [{ form_id: 9, title: 'Exit survey', purpose: 'survey', response_count: 50 * n }] : [] })),
+    ...reply('summary', () => ({ feedback_count: 42 * n, review_count: 7 * n, response_count: 50 * n, average_rating: empty ? null : 4.25, sentiment: sentiment ?? { positive: 6 * n, neutral: 3 * n, negative: n, pending: 2 * n, failed: 4 * n } })),
+    ...reply('trends', (u) => ({ points: [{ date: u.searchParams.get('from'), feedback_count: 5 * n, positive: 2 * n, neutral: 0, negative: n }, { date: u.searchParams.get('to'), feedback_count: 2 * n, positive: 0, neutral: n, negative: 0 }] })),
+    ...reply('categories', () => ({ items: [{ category: 'bug', count: 5 * n }, { category: 'feature', count: 2 * n }, { category: 'improvement', count: 0 }] })),
+    ...reply('forms', () => ({ items: forms ? [{ form_id: 9, title: 'Exit survey', purpose: 'survey', response_count: 50 * n }] : [] })),
+    ...reply('ratings', () => ({ items: [5, 4, 3, 2, 1].map((rating) => ({ rating, count: { 5: 4, 4: 2, 1: 1 }[rating] ?? 0 })).map(({ rating, count }) => ({ rating, count: count * n })) })),
+    ...reply('projects', (u) => ({ items: projects.map((id, i) => ({ project_id: id, name: `Project ${id}`, feedback_count: (10 - i) * n, review_count: n, response_count: 0, average_rating: empty ? null : 4.5, sentiment: { positive: 3 * n, neutral: n, negative: 0 } })), total: projects.length, page: 1, page_size: Number(u.searchParams.get('page_size')) })),
   );
 }
 const Loc = () => <output data-testid="loc">{useLocation().search}</output>;
@@ -58,7 +62,7 @@ describe('dashboard', () => {
     expect(await screen.findByLabelText('Project')).toHaveValue('3');
     const { from, to } = getPresetRange(30, getToday());
     expect(lastRange()).toEqual(['3', from, to]);
-    expect(requests).toHaveLength(4);
+    expect(requests).toHaveLength(5);
     expect(screen.getByText(/2 items waiting/)).toBeInTheDocument();
     expect(screen.getByText(/4 items could not/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument();
@@ -119,7 +123,7 @@ describe('dashboard', () => {
     await user.click(screen.getByRole('button', { name: 'Show the last 90 days' }));
     await waitFor(() => expect(screen.getByTestId('loc')).toHaveTextContent('range=90'));
   });
-  it.each(['summary', 'trends', 'categories', 'forms'])('survives %s failing, and retries', async (name) => {
+  it.each(['summary', 'trends', 'categories', 'forms', 'ratings'])('survives %s failing, and retries', async (name) => {
     mock({ fail: [name] }); const { user } = open();
     const alerts = await screen.findAllByRole('alert');
     expect(alerts).toHaveLength(name === 'summary' || name === 'trends' ? 2 : 1);
@@ -133,14 +137,63 @@ describe('dashboard', () => {
     mock(); open(); await screen.findByText('4.3');
     const base = requests.length;
     await vi.advanceTimersByTimeAsync(5100);
-    await waitFor(() => expect(requests.length).toBe(base + 4));
+    await waitFor(() => expect(requests.length).toBe(base + 5));
     mock({ sentiment: { positive: 9, neutral: 0, negative: 0, pending: 0, failed: 0 } });
     await vi.advanceTimersByTimeAsync(5100);
-    await waitFor(() => expect(requests.length).toBe(4));
+    await waitFor(() => expect(requests.length).toBe(5));
     await screen.findByText(/100% positive/);
     await vi.advanceTimersByTimeAsync(20000);
-    expect(requests.length).toBe(4);
+    expect(requests.length).toBe(5);
     vi.useRealTimers();
+  });
+});
+
+describe('ratings', () => {
+  it('shows the spread of ratings', async () => {
+    mock(); const { user } = open();
+    expect(await screen.findByText(/average of 4\.1 from 7 reviews.*5 stars, with 57%/i)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Show table: Ratings' }));
+    const table = screen.getByRole('table', { name: 'Reviews by rating' });
+    expect(within(table).getByRole('row', { name: '5 stars 4 57%' })).toBeInTheDocument();
+    expect(within(table).getByRole('row', { name: '1 star 1 14%' })).toBeInTheDocument();
+  });
+  it('says when there are no reviews', async () => {
+    mock({ empty: true }); open('/dashboard?project=all');
+    // An empty overview shows one message instead of the charts.
+    expect(await screen.findByRole('heading', { name: 'Nothing has come in for these dates' })).toBeInTheDocument();
+  });
+});
+
+describe('all projects', () => {
+  it('switches to the overview and back', async () => {
+    mock(); const { user } = open();
+    await screen.findByText('4.3');
+    await user.selectOptions(screen.getByLabelText('Project'), 'All projects');
+    await waitFor(() => expect(screen.getByTestId('loc')).toHaveTextContent('?project=all&range=30'));
+    expect(await screen.findByRole('heading', { name: 'Activity by project' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Project')).toHaveValue('');
+    await user.selectOptions(screen.getByLabelText('Project'), '2');
+    await waitFor(() => expect(screen.getByTestId('loc')).toHaveTextContent('?project=2&range=30'));
+  });
+  it('reports across every project', async () => {
+    mock(); const { user } = open('/dashboard?project=all&range=7');
+    expect(await screen.findByText(/Project 3 is the busiest, with 37% of 30 items/)).toBeInTheDocument();
+    const paths = new Set(requests.map((u) => u.pathname.replace(/^.*\/api\/v1/, '')));
+    expect(paths).toEqual(new Set(['/analytics/summary', '/analytics/trends', '/analytics/categories', '/analytics/ratings', '/analytics/projects']));
+    expect(requests.find((u) => u.pathname.endsWith('/projects'))?.searchParams.get('page_size')).toBe('100');
+    expect(screen.queryByRole('heading', { name: 'Responses per form' })).not.toBeInTheDocument();
+    // No single inbox to link to, and no retry button: retrying is per project.
+    expect(screen.queryByRole('link', { name: 'Open the inbox' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /retry/i })).not.toBeInTheDocument();
+    expect(screen.getByText(/Choose a project above to retry/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Show table: Activity by project' }));
+    const row = within(screen.getByRole('table', { name: 'Activity by project' })).getByRole('row', { name: 'Project 3 10 1 0 4.5 75%' });
+    expect(within(row).getByRole('link', { name: 'Project 3' })).toHaveAttribute('href', '/dashboard?project=3&range=7');
+  });
+  it('offers a longer period when nothing came in', async () => {
+    mock({ empty: true }); const { user } = open('/dashboard?project=all');
+    await user.click(await screen.findByRole('button', { name: 'Show the last 90 days' }));
+    await waitFor(() => expect(screen.getByTestId('loc')).toHaveTextContent('?project=all&range=90'));
   });
 });
 

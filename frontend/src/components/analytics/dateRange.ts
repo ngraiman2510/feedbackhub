@@ -93,3 +93,10 @@ export const formatRange = ({ from, to }: DateRange): string =>
 export const formatCount = (value: number): string => numbers.format(value);
 export const formatShare = (part: number, total: number): string =>
   percents.format(total === 0 ? 0 : part / total);
+
+const rating = new Intl.NumberFormat(undefined, {
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+});
+/** A star rating with one decimal, such as 4.3. */
+export const formatRating = (value: number): string => rating.format(value);
