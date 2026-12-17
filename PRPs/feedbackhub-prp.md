@@ -454,7 +454,7 @@ response = client.responses.parse(
 | /settings | SettingsPage | ColorModeSetting, DefaultProjectSetting (both saved in the browser) |
 
 **Rules:**
-- All four endpoints take `from` and `to` dates (inclusive, UTC). The default is the last 30 days.
+- Every analytics endpoint takes `from` and `to` dates (inclusive, UTC). The default is the last 30 days.
 - Aggregate in SQL. Include days with no activity as zero.
 - Exclude merged feedback. Average rating excludes rejected reviews.
 - Sentiment totals count completed analyses only, and show how many are pending or failed.

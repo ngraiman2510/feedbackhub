@@ -18,13 +18,21 @@ AI labels the sentiment. Your dashboard shows what matters.
 ![Docker](https://img.shields.io/badge/Docker-ready-2496ED?logo=docker&logoColor=white)
 ![OpenAI](https://img.shields.io/badge/AI-OpenAI_gpt--6--luna-412991?logo=openai&logoColor=white)
 
-![Backend tests](https://img.shields.io/badge/backend_tests-324_passing-brightgreen)
+![Backend tests](https://img.shields.io/badge/backend_tests-343_passing-brightgreen)
 ![Backend coverage](https://img.shields.io/badge/backend_coverage-99%25-brightgreen)
-![Frontend tests](https://img.shields.io/badge/frontend_tests-134_passing-brightgreen)
+![Frontend tests](https://img.shields.io/badge/frontend_tests-140_passing-brightgreen)
 ![Frontend coverage](https://img.shields.io/badge/frontend_coverage-87%25-green)
+
+[![Live demo](https://img.shields.io/badge/🌐_live-feedbackhub.ngraiman.tech-FF6F00?style=for-the-badge)](https://feedbackhub.ngraiman.tech)
+
+<br>
+
+| 🧩 **6** modules | 🔌 **45** API endpoints | 🗃️ **13** tables | 🖥️ **20** pages | 🧪 **483** tests | 🤖 **19** AI agents built it |
+|:---:|:---:|:---:|:---:|:---:|:---:|
 
 [Features](#-features) ·
 [How it works](#-how-it-works) ·
+[Architecture](#%EF%B8%8F-architecture) ·
 [Tech stack](#-tech-stack) ·
 [Quick start](#-quick-start) ·
 [Configuration](#%EF%B8%8F-configuration) ·
@@ -75,7 +83,7 @@ Search, filter by status, category, tag, and sentiment, merge duplicates, and tr
 <td valign="top">
 
 ### 📊 Analytics dashboard
-Feedback volume, sentiment over time, categories, average rating, and responses per form, for any date range.
+Feedback volume, sentiment over time, categories, star ratings, and responses per form, for any date range. Switch to **All projects** to add everything up and compare projects side by side.
 
 </td>
 </tr>
@@ -177,32 +185,148 @@ sequenceDiagram
 
 ---
 
-## 🧱 Tech stack
+## 🏛️ Architecture
 
 ```mermaid
 flowchart TB
-    subgraph Browser["🖥️ Browser"]
-        R["React 19 + TypeScript<br/>Chakra UI v3 · Framer Motion<br/>React Query · React Router · Recharts"]
+    subgraph Clients["👥 Clients"]
+        direction LR
+        CU["📱 Customer<br/>public form · QR code"]
+        TM["🧑‍💼 Your team<br/>dashboard · inbox · reviews"]
     end
-    subgraph Front["🐳 frontend container"]
-        N["nginx<br/>static files + security headers"]
-    end
-    subgraph Back["🐳 backend container"]
-        F["FastAPI + Uvicorn<br/>SQLAlchemy 2 · Pydantic 2<br/>PyJWT · bcrypt · slowapi · segno"]
-    end
-    subgraph Data["🐳 db container"]
-        P[("PostgreSQL 15")]
-    end
-    G["🔑 Google OAuth"]
-    M["✉️ Gmail SMTP"]
-    O["🤖 OpenAI API"]
 
-    R --> N
-    R -->|REST /api/v1| F
-    F --> P
-    F --> G
-    F --> M
-    F --> O
+    TR{{"🔒 Traefik<br/>HTTPS · Let's Encrypt<br/>routes by path"}}
+
+    subgraph FE["🐳 frontend container"]
+        direction TB
+        NG["🌐 nginx<br/>static files · CSP + security headers"]
+        SPA["⚛️ React SPA<br/>pages → hooks (React Query) → services (Axios)"]
+        NG -->|serves| SPA
+    end
+
+    subgraph BE["🐳 backend container · FastAPI + Uvicorn"]
+        direction TB
+        MW["🛡️ Middleware<br/>CORS · 1 MB body limit · rate limits · error handlers"]
+        RT["🔌 Routers (9) · /api/v1<br/>auth · projects · forms · public · feedback<br/>reviews · sentiment · analytics"]
+        AU["🔐 Auth<br/>JWT · bcrypt · Google OAuth"]
+        SV["🧠 Services<br/>business rules · ownership checks · SQL aggregates"]
+        ORM["🗄️ Models<br/>SQLAlchemy 2 ORM"]
+        Q[["⏳ Sentiment queue<br/>3 background workers"]]
+        MW --> RT --> SV --> ORM
+        RT -.-> AU
+        SV -.->|after commit| Q
+    end
+
+    DB[("🐘 PostgreSQL 15<br/>13 tables · Alembic migrations")]
+
+    subgraph EXT["☁️ External services"]
+        direction LR
+        OA["🤖 OpenAI<br/>Responses API"]
+        GO["🔑 Google<br/>OAuth 2.0"]
+        GM["✉️ Gmail<br/>SMTP"]
+    end
+
+    CU & TM -->|HTTPS| TR
+    TR -->|"/ (pages)"| NG
+    SPA -.->|"REST calls"| TR
+    TR -->|"/api · /health"| MW
+    ORM --> DB
+    Q -->|"text only, store=false"| OA
+    Q -->|"label + score"| DB
+    AU <--> GO
+    SV -->|"reset emails"| GM
+
+    style TR fill:#24A1C1,color:#fff
+    style DB fill:#4169E1,color:#fff
+    style OA fill:#412991,color:#fff
+    style Q fill:#FF6F00,color:#fff
+    style SPA fill:#61DAFB,color:#000
+    style RT fill:#009688,color:#fff
+```
+
+> Locally there is no Traefik: the browser opens nginx on `:3000` and calls the API on `:8000` directly.
+
+| Layer | Where | Rule it follows |
+|---|---|---|
+| 🛡️ **Middleware** | `backend/app/main.py`, `rate_limit.py`, `exceptions.py` | Rejects oversized or abusive requests before any work. Errors always look like `{detail, code}` |
+| 🔌 **Routers** | `backend/app/routers/` | Thin: read input, check the login, call one service. Everything under `/api/v1` |
+| 🧠 **Services** | `backend/app/services/` | All business rules. Other users' data returns `404`. Totals are computed in SQL |
+| 🗄️ **Models** | `backend/app/models/` | 13 tables, changed only through Alembic migrations |
+| ⏳ **Background work** | `services/sentiment_service.py`, `email_service.py` | Runs after the response is sent, so customers never wait for AI or email |
+| ⚛️ **Frontend** | `frontend/src/` | Pages use hooks, hooks use services, services use one Axios client that refreshes tokens |
+
+<details>
+<summary><b>🔑 Sign-in and token refresh</b></summary>
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant B as Browser
+    participant API as FastAPI
+    participant DB as PostgreSQL
+
+    B->>API: POST /auth/login (email, password)
+    API->>DB: check bcrypt hash
+    API-->>B: access token (30 min) + refresh token (7 days)
+    Note over API,DB: Only the refresh token's hash is stored
+    B->>API: GET /projects (Bearer access token)
+    API-->>B: 401 when the access token has expired
+    B->>API: POST /auth/refresh
+    API->>DB: revoke the old refresh token, save the new hash
+    API-->>B: new token pair, then the request is retried
+```
+
+</details>
+
+---
+
+## 🧱 Tech stack
+
+<div align="center">
+
+[![Tech stack](https://skillicons.dev/icons?i=python,fastapi,postgres,react,ts,vite,docker,nginx,githubactions&perline=9)](#-tech-stack)
+
+</div>
+
+```mermaid
+mindmap
+  root((FeedbackHub))
+    🎨 Frontend
+      React 19
+      TypeScript strict
+      Vite 8
+      Chakra UI v3
+      Framer Motion
+      React Query
+      React Router 7
+      Recharts
+    ⚙️ Backend
+      FastAPI
+      Python 3.12
+      Pydantic 2
+      SQLAlchemy 2
+      Alembic
+      slowapi
+      segno QR
+    🐘 Data
+      PostgreSQL 15
+    🔐 Auth
+      PyJWT
+      bcrypt
+      Google OAuth 2.0
+    🤖 AI and email
+      OpenAI gpt-6-luna
+      Gmail SMTP
+    🚀 DevOps
+      Docker Compose
+      nginx
+      Traefik
+      GitHub Actions
+    🧪 Testing
+      pytest
+      Vitest
+      Testing Library
+      MSW
 ```
 
 | Layer | Technology | Why |
@@ -218,8 +342,8 @@ flowchart TB
 | ✉️ **Email** | Gmail SMTP (`smtplib`) | Password reset emails |
 | 📱 **QR codes** | segno | PNG and SVG, generated on request |
 | 🚦 **Rate limiting** | slowapi | Login, signup, reset, and public form limits |
-| 🧪 **Testing** | pytest, Vitest, Testing Library, MSW | 458 tests in total |
-| 🚀 **DevOps** | Docker Compose, GitHub Actions | One command to run, CI on every push |
+| 🧪 **Testing** | pytest, Vitest, Testing Library, MSW | 483 tests in total |
+| 🚀 **DevOps** | Docker Compose, nginx, Traefik, GitHub Actions | One command to run, automatic HTTPS, CI on every push |
 
 <details>
 <summary><b>🗃️ Data model (13 tables)</b></summary>
@@ -357,7 +481,7 @@ python3 -c "import secrets; print(secrets.token_urlsafe(48))"
 
 ## 🔌 API at a glance
 
-**39 endpoints** under `/api/v1`. Full, interactive docs at [`/docs`](http://localhost:8000/docs). Exact shapes: [`PRPs/feedbackhub-api-contract.md`](PRPs/feedbackhub-api-contract.md).
+**45 endpoints** under `/api/v1`. Full, interactive docs at [`/docs`](http://localhost:8000/docs). Exact shapes: [`PRPs/feedbackhub-api-contract.md`](PRPs/feedbackhub-api-contract.md).
 
 | Area | Endpoints | Highlights |
 |---|:---:|---|
@@ -366,7 +490,7 @@ python3 -c "import secrets; print(secrets.token_urlsafe(48))"
 | 📝 Forms + QR | 9 | builder, QR (PNG/SVG), responses, public form and submit |
 | 📥 Feedback + reviews | 9 | filters, tags, merge, moderation |
 | 🤖 Sentiment | 1 | retry failed analyses |
-| 📊 Analytics | 4 | summary, trends, categories, forms |
+| 📊 Analytics | 10 | summary, trends, categories, ratings, forms; the same across all projects, plus a project comparison |
 
 <details>
 <summary><b>📜 Full endpoint list</b></summary>
@@ -393,7 +517,9 @@ python3 -c "import secrets; print(secrets.token_urlsafe(48))"
 | `PUT` | `/reviews/{id}/status` | 🔒 |
 | `DELETE` | `/reviews/{id}` | 🔒 |
 | `POST` | `/projects/{id}/sentiment/retry` | 🔒 |
-| `GET` | `/projects/{id}/analytics/summary` · `trends` · `categories` · `forms` | 🔒 |
+| `GET` | `/projects/{id}/analytics/summary` · `trends` · `categories` · `ratings` · `forms` | 🔒 |
+| `GET` | `/analytics/summary` · `trends` · `categories` · `ratings` (all your projects) | 🔒 |
+| `GET` | `/analytics/projects?page&page_size` (busiest first) | 🔒 |
 
 🌐 public · 🔒 needs a login. Other users' resources always return `404`.
 
@@ -405,8 +531,8 @@ python3 -c "import secrets; print(secrets.token_urlsafe(48))"
 
 | Suite | Tests | Coverage | Time |
 |---|:---:|:---:|:---:|
-| 🐍 Backend (pytest, real PostgreSQL) | **324** | **99%** | ~20 s |
-| ⚛️ Frontend (Vitest + Testing Library + MSW) | **134** | **87%** | ~6 s |
+| 🐍 Backend (pytest, real PostgreSQL) | **343** | **99%** | ~22 s |
+| ⚛️ Frontend (Vitest + Testing Library + MSW) | **140** | **87%** | ~6 s |
 
 ```bash
 # Backend (uses the feedbackhub_test database; OpenAI, Google, and SMTP are mocked)
@@ -448,6 +574,36 @@ cd frontend && npm run lint && npm run type-check
 
 ## 🌍 Deploying to production
 
+Live at **[feedbackhub.ngraiman.tech](https://feedbackhub.ngraiman.tech)**, running `docker-compose.prod.yml` on a VPS behind Traefik.
+
+```mermaid
+flowchart LR
+    U([🌍 Visitors]) -->|HTTPS 443| T
+    subgraph VPS["🖥️ VPS · Ubuntu · firewall allows 22 / 80 / 443 only"]
+        T{{"🔒 Traefik<br/>Let's Encrypt certificates"}}
+        subgraph NET["🔗 feedbackhub_app network"]
+            F["⚛️ frontend<br/>nginx :80"]
+            B["⚙️ backend<br/>uvicorn :8000"]
+            D[("🐘 db<br/>no public port")]
+        end
+        T -->|"/api · /health"| B
+        T -->|"everything else"| F
+        B --> D
+    end
+
+    style T fill:#24A1C1,color:#fff
+    style D fill:#4169E1,color:#fff
+```
+
+One hostname serves both parts, so the browser calls the API on its own origin. To deploy or update:
+
+```bash
+# On the server, in the project folder, with a production .env next to the compose file
+docker compose -f docker-compose.prod.yml up -d --build
+```
+
+**Production checklist**
+
 - [ ] Use a **new** `SECRET_KEY` and database password (not your local ones)
 - [ ] Set `FRONTEND_URL`, `ALLOWED_ORIGINS`, and `VITE_API_URL` to your HTTPS addresses
 - [ ] Host the app and API on the same site (e.g. `app.example.com` + `api.example.com`) so Google sign-in's cookie works
@@ -488,22 +644,23 @@ feedbackhub/
 │   │   ├── database.py        # Engine and sessions
 │   │   ├── models/            # 13 tables
 │   │   ├── schemas/           # Request and response shapes
-│   │   ├── routers/           # 39 endpoints
+│   │   ├── routers/           # 45 endpoints
 │   │   ├── services/          # Business logic, sentiment, email, QR
 │   │   └── auth/              # JWT, passwords, Google
 │   ├── alembic/               # Migrations
-│   └── tests/                 # 324 tests
+│   └── tests/                 # 343 tests
 ├── frontend/
 │   ├── src/
 │   │   ├── pages/             # 20 routes
 │   │   ├── components/        # UI kit and module components
 │   │   ├── hooks/ services/   # React Query hooks and API calls
 │   │   ├── context/ theme/    # Auth, color mode, Chakra theme
-│   │   └── __tests__/         # 134 tests
+│   │   └── __tests__/         # 140 tests
 │   └── nginx.conf
 ├── docker/                    # Database init (creates the test database)
 ├── docker-compose.yml         # Production-style stack
 ├── docker-compose.dev.yml     # Hot-reload stack
+├── docker-compose.prod.yml    # Production stack behind Traefik
 ├── .github/workflows/ci.yml
 ├── PRPs/                      # Build blueprint and API contract
 ├── INITIAL.md · CLAUDE.md     # Product definition and coding rules
